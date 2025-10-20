@@ -1,187 +1,209 @@
-# Cryptocurrency Arbitrage Detection System
+# Cryptocurrency Arbitrage & Lead-Lag Analysis
 
-## Overview
-This system detects arbitrage opportunities across multiple cryptocurrency exchanges using high-frequency market data from Tardis.dev.
+An offline research toolkit to:  
+1. Download historical level-2 (book snapshot 5) order book data from [Tardis.dev](https://tardis.dev) for multiple centralized exchanges.  
+2. Detect cross-exchange spot/perpetual arbitrage opportunities after fees, latency, and liquidity constraints.  
+3. Analyze lead–lag relationships between exchanges via return cross-correlation.  
+4. Produce summary statistics and visualizations.
 
-## Exchange and Coin Selection
+> DISCLAIMER: Educational / research use only. Not trading advice. Real-time execution involves additional risks (latency, slippage, inventory, funding, compliance).
 
-### Exchanges Selected:
-1. **Binance** - Largest crypto exchange by volume, high liquidity
-2. **Coinbase** - Major US-based exchange, different regulatory environment may cause price discrepancies
-3. **Kraken** - European-focused exchange with strong institutional presence
+---
+## Key Features
+- Concurrent historical data download with caching (thread pool)
+- Multi-process per-symbol analysis for CPU-bound computations
+- Configurable exchange universe & symbol normalization layer
+- Fee + withdrawal + latency modeling per exchange pair
+- Safe position sizing (caps & multipliers) and liquidity thresholds
+- Arbitrage opportunity enrichment (spread bps, fees bps, potential USD profit)
+- Fee sustainability analysis (median, p75, p90 spread bps vs current fees)
+- Lead–lag analyzer using windowed cross-correlation of returns
+- Automatic persistence of CSV (opportunities) & JSON (statistics, lead-lag)
+- Visualization suite (profit distribution, pair counts, time-series, liquidity vs profit)
 
-### Coins Selected:
-1. **BTC-USD/USDT** - Most liquid pair, baseline for arbitrage analysis
-2. **ETH-USD/USDT** - Second most liquid, often shows different patterns than BTC
-3. **SOL-USD/USDT** - High volatility altcoin, more prone to arbitrage opportunities
-
-**Justification**: These exchanges represent different geographic regions and regulatory environments, which can lead to price discrepancies. The coin selection ranges from highly liquid (BTC/ETH) to more volatile assets (SOL), providing a spectrum of arbitrage opportunities.
-
-## Data Selection
-
-### Dataset Choice: Level 2 Order Book (book_snapshot_5) + Trades
-- **L2 Order Book**: Provides best bid/ask prices with depth, essential for realistic arbitrage calculations
-- **Trades**: Confirms actual execution prices and market activity
-- **Granularity**: Using book_snapshot_5 (5 depth levels) balances detail with performance
-
-**Why not just trades?** Trades show executed prices but not available liquidity. For arbitrage, we need to know if we can actually execute at the quoted prices.
-
-**Why not full order book?** Full depth is overkill for this analysis; top 5 levels capture most actionable opportunities.
-
-## System Design
-
-### Architecture
+---
+## Project Structure (Selected)
 ```
-├── data/                   # Downloaded tardis data
-├── src/
-│   ├── data_loader.py     # Tardis data fetching and loading
-│   ├── arbitrage_detector.py  # Core arbitrage detection logic
-│   ├── lead_lag_analyzer.py   # Exchange leadership analysis
-│   └── utils.py           # Helper functions
-├── tests/                 # Unit tests
-├── config.py             # Configuration and constants
-├── main.py               # Main execution script
-└── requirements.txt      # Dependencies
+config.py              # Central configuration & parameters
+main.py                # CLI entry point
+src/
+  coordinator.py       # Orchestrates per-symbol multiprocessing
+  analyzers/
+    arbitrage.py       # ArbitrageDetector core logic
+    leadlag.py         # LeadLagAnalyzer correlation logic
+  helpers/
+    data_loader.py     # Download + load per-symbol, per-exchange data
+    persist.py         # Save CSV/JSON outputs
+    visualize.py       # Plot generation
+  services/
+    tardis.py          # Tardis.dev HTTP + parsing layer
+results/               # Generated outputs (CSV/JSON)
+results/plots          # Generated .png visualizations
+data/                  # Cached raw downloaded order book snapshots
+Makefile               # Convenience commands
+pyproject.toml         # Dependencies (Python >=3.13)
 ```
 
-### Key Design Decisions
-
-1. **Time Synchronization**: All timestamps normalized to UTC microseconds
-2. **Missing Data Handling**: Forward-fill with max 1-second gap; flag stale quotes
-3. **Latency Assumptions**: 
-   - Same region: 50-100ms
-   - Cross-region: 100-300ms
-   - Network + execution: +50ms
-4. **Fee Structure**:
-   - Maker: 0.02-0.10%
-   - Taker: 0.04-0.20%
-   - Withdrawal: 0.05-0.15%
-
+---
 ## Installation
+Python 3.13+ is required (per `pyproject.toml`). If you do not have it: use `pyenv`, `uv`, or system packages.
 
+### Option A: uv (recommended for speed & reproducibility)
 ```bash
-pip install -r requirements.txt
+# Ensure uv installed: https://docs.astral.sh/uv/
+uv sync     # creates virtual environment and installs dependencies
 ```
 
-## Usage
-
+### Option B: pip
 ```bash
-# Download data for October 1st, 2025
-python main.py --download
-
-# Run arbitrage analysis
-python main.py --analyze
-
-# Run with custom time window (first hour only)
-python main.py --analyze --start-time "2025-10-01T00:00:00" --duration 3600
-
-# Run tests
-pytest tests/
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt  # if already exported
+# OR build from pyproject:
+pip install .
 ```
 
-## Analysis Questions Answered
-
-### 1. Persistent Arbitrage Opportunities
-The system identifies arbitrage opportunities by comparing best bid/ask across exchanges, accounting for:
-- Trading fees (maker/taker)
-- Withdrawal fees
-- Minimum profit threshold (default: 0.1%)
-
-### 2. Profitable Fee Levels
-For each opportunity, the system calculates:
-- Gross spread
-- Net profit after fees
-- Breakeven fee rate
-- Optimal position size given liquidity
-
-### 3. Latency Tolerance
-Analysis includes:
-- Price movement during execution window
-- Opportunity duration statistics
-- Required execution speed for profitability
-
-### 4. Lead-Lag Analysis
-Uses cross-correlation and Granger causality to determine:
-- Which exchange leads price discovery
-- Time lag between exchanges
-- Consistency across different assets
-
-## Trading System Design
-
-### Key Considerations for Live Trading
-
-#### 1. Infrastructure
-- **Co-location**: Deploy servers close to exchange data centers
-- **Low-latency networking**: Direct market access, optimized routing
-- **Redundancy**: Multiple connections, fallback systems
-
-#### 2. Risk Management
-- **Position limits**: Max exposure per exchange/asset
-- **Stop losses**: Automatic exit if prices move against us
-- **Counterparty risk**: Monitor exchange health/solvency
-- **Withdrawal limits**: Ensure we can rebalance capital
-
-#### 3. Execution Strategy
-- **Smart order routing**: Choose maker vs taker based on urgency
-- **Partial fills**: Handle incomplete executions
-- **Slippage control**: Cancel if prices move beyond threshold
-- **Inventory management**: Maintain balanced positions across exchanges
-
-#### 4. Monitoring
-- **Real-time P&L**: Track profitability per trade and cumulative
-- **Latency monitoring**: Alert if execution times degrade
-- **Fee tracking**: Ensure fee assumptions remain valid
-- **Anomaly detection**: Flag unusual price movements or execution patterns
-
-#### 5. Regulatory Compliance
-- **KYC/AML**: Proper account setup on all exchanges
-- **Tax reporting**: Track all transactions for reporting
-- **Jurisdictional considerations**: Comply with local regulations
-
-#### 6. Capital Efficiency
-- **Hot wallets**: Keep operational capital on exchanges
-- **Cold storage**: Secure excess capital offline
-- **Rebalancing**: Automated capital movement between exchanges
-- **Margin/leverage**: Use where available to improve returns
-
-### System Flow
-```
-1. Market Data Feed → Normalized Order Books
-2. Arbitrage Detection → Opportunity Queue (prioritized by profit)
-3. Risk Check → Position limits, exchange health
-4. Order Execution → Simultaneous orders on both exchanges
-5. Confirmation → Verify fills, update positions
-6. Rebalancing → Move funds if needed
+### Exporting Requirements (lock snapshot)
+```bash
+make export-req   # uses uv to produce hashed requirements.txt
 ```
 
-### Technology Stack (Recommended)
-- **Language**: Python (analysis) + C++/Rust (execution)
-- **Message Queue**: Redis/ZeroMQ for inter-process communication
-- **Database**: TimescaleDB for time-series data
-- **Monitoring**: Prometheus + Grafana
-- **Alerting**: PagerDuty for critical issues
+---
+## Quick Start
+```bash
+# 1. Install deps
+uv sync
+# 2. Download + analyze in one shot
+python main.py            # (defaults to --download --analyze if no flags)
+#    OR using Makefile shortcuts
+make run
+# 3. View outputs
+ls results/
+ls results/plots/
+```
 
-## Results
+### Separate Phases
+```bash
+python main.py --download   # only fetch data for configured date/exchanges
+python main.py --analyze    # run analysis on already downloaded data
+```
 
-Results are saved to:
-- `results/arbitrage_opportunities.csv` - All detected opportunities
-- `results/summary_statistics.json` - Aggregate metrics
-- `results/lead_lag_analysis.json` - Leadership analysis
-- `results/plots/` - Visualization of key findings
+### Makefile Targets
+```
+make sync         # uv sync deps
+make download     # python main.py --download
+make analyze      # python main.py --analyze
+make run          # python main.py (both)
+make test         # run pytest (currently minimal)
+make clean-result # remove results/
+make clean-data   # remove data/
+```
 
-## Limitations
+---
+## Configuration (`config.py`)
+Adjust core parameters:
+- `EXCHANGES`: Active exchanges subset (default: ["delta", "woo-x", "bitmex", "deribit"]).
+- `SYMBOLS_TO_ANALYZE`: Base symbols to process (e.g. `["ETH", "BTC"]`).
+- `SYMBOLS` / `SYMBOL_MAPPING`: Exchange-specific symbol normalization.
+- `FEES`: Maker, taker, withdrawal percentages per exchange (used as taker + withdrawal sum).
+- `LATENCY`: Estimated inter-exchange network latency in milliseconds.
+- `EXECUTION_OVERHEAD_MS`: Additional overhead assumption.
+- `MIN_PROFIT_THRESHOLD_PCT`: Minimum net profit after fees (0.1% default → 10 bps).
+- `MIN_LIQUIDITY_USD`: Minimum USD notional required.
+- `ANALYSIS_DATE`: Historical date used for dataset retrieval.
+- `DATA_DIR`, `RESULTS_DIR`, `PLOTS_DIR`: Output & cache paths.
 
-1. **Historical Analysis**: Past arbitrage opportunities may not persist in live markets
-2. **Execution Assumptions**: Simplified model; real execution is more complex
-3. **Market Impact**: Not modeling our own impact on prices
-4. **API Limits**: Tardis free tier may have rate limits
-5. **Sample Period**: October 1st may not be representative of typical market conditions
+Change parameters then rerun analysis. For a broader universe, uncomment the longer `EXCHANGES` list.
 
-## Future Enhancements
+---
+## Arbitrage Detection Methodology
+1. Load per-exchange order book snapshots (best bid/ask + size) for normalized symbol.
+2. Merge timestamps across exchange pairs with forward-fill (limited) and drop missing.
+3. For each ordered exchange pair (A buy, B sell):
+   - Compute gross spread: (sell_price - buy_price)/buy_price.
+   - Subtract combined taker + withdrawal fees to get net profit rate.
+   - Filter positive net opportunities.
+   - Determine maximum tradable size (min of available ask/bid size); compute USD notional.
+   - Enforce liquidity threshold (`MIN_LIQUIDITY_USD`).
+   - Apply safe sizing: `min(max_size * 0.5, 10)` units.
+   - Compute potential USD profit = safe_position_usd * net_profit_rate.
+4. Enrich with spread metrics (spread_bps, breakeven_fee_bps) and deduplicate.
+5. Filter by minimum profit bps (`MIN_PROFIT_THRESHOLD_PCT * 100`).
+6. Aggregate statistics and per exchange-pair fee sustainability metrics (median spread vs fees).
 
-1. **Triangular Arbitrage**: Detect multi-asset opportunities (e.g., BTC→ETH→SOL→BTC)
-2. **Statistical Arbitrage**: Mean reversion strategies based on price correlations
-3. **Machine Learning**: Predict arbitrage opportunity duration and profitability
-4. **Real-time Streaming**: WebSocket connections for live data
-5. **Multi-hop Arbitrage**: Routes through intermediate assets for better rates
+Latency & execution overhead are currently modeled but not yet used to discount potential profits; extension ideas below.
+
+### Fee Analysis
+For each pair, we record whether current total fees (buy + sell taker + withdrawal) are below median gross spread → implies persistent structural opportunity potential.
+
+---
+## Lead–Lag Analysis Methodology
+- Compute mid-price per snapshot: (best_bid + best_ask)/2.
+- Convert to returns (pct change).
+- Align return series across exchanges; require minimum sample size.
+- Use normalized cross-correlation (SciPy) around zero lag (± window) to find maximum absolute correlation and associated lag in samples.
+- Convert lag samples → lag milliseconds using average timestamp spacing.
+- Determine leader (negative lag ⇒ first exchange leads; positive lag ⇒ second).
+- Aggregate leadership counts, average lag, average correlation; rank primary leader.
+
+Results saved as JSON per symbol: `*_lead_lag_analysis.json`.
+
+---
+## Outputs (`results/`)
+Per symbol (e.g. BTC, ETH):
+- `<symbol>_arbitrage_opportunities.csv`  
+  Columns include: timestamp, buy/sell exchange, prices, gross/net profit rates, profit_bps, fees_bps, latency_ms, liquidity fields, safe sizing, potential_profit_usd.
+- `<symbol>_summary_statistics.json`  
+  Keys: total_opportunities, avg_profit_bps, max_profit_bps, avg_duration_ms (if present), total_potential_profit_usd, by_exchange_pair breakdown, fee_analysis.
+- `<symbol>_lead_lag_analysis.json`
+- Plots in `results/plots/`:  
+  `profit_distribution.png`, `opportunities_by_pair.png`, `profit_over_time.png`, `liquidity_vs_profit.png`.
+
+---
+## Performance & Concurrency
+- Download: ThreadPool (up to 10 concurrent). Cached reuse if file exists.
+- Analysis: ProcessPool splits by symbol for parallel CPU work.
+- Data cleaning: Forward fill with small limit to prevent stale propagation.
+
+To scale: increase symbol list; ensure memory sufficiency.
+
+
+---
+## Testing
+Currently minimal (`tests/`). Add tests like:
+- Arbitrage opportunity creation (profit_bps computation)
+- Symbol normalization edge cases
+- Fee sustainability boundaries
+- Lead-lag correlation ranking on synthetic data
+
+Run tests (after adding):
+```bash
+make test
+```
+
+---
+## Data Source Attribution
+Historical market data provided via [Tardis.dev](https://tardis.dev). Respect their terms of service & rate limits. This project downloads publicly accessible datasets (no API key in code). If authentication becomes required, extend `TardisDataLoader` accordingly.
+
+
+---
+## Roadmap (Suggested)
+- Integrate `trades` dataset for microstructure validation.
+- Depth-weighted VWAP arbitrage profitability.
+- Execution simulator (order queue modeling).
+- Real-time streaming + alerting (kafka or websocket adapter).
+
+---
+## FAQ
+Q: Why Python 3.13?  
+A: Project targets latest runtime features and future-proof typing; adapt `pyproject.toml` if you need 3.11/3.12.
+
+Q: Are maker fees considered?  
+A: Currently assumes taker + withdrawal; extend `calculate_total_fees` for maker scenarios or netting.
+
+Q: Can I add more exchanges?  
+A: Add symbols to `SYMBOLS` and latencies to `LATENCY` pairs; include fees.
+
+Q: What defines a basis point here?  
+A: 1 bps = 0.01%. Profit bps stored as `net_profit_rate * 100` (since net_profit_rate already in % units).
 
