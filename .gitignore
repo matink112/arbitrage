@@ -6,6 +6,7 @@ dist/
 wheels/
 results/
 data/
+.idea/
 *.egg-info
 
 # Virtual environments
